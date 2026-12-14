@@ -29,7 +29,7 @@ docker compose up -d --build
 | Shop | http://localhost:8080 |
 | MailHog (order emails) | http://localhost:8025 |
 | Prometheus | http://localhost:9090 |
-| Grafana (admin / shopsphere123) | http://localhost:3000 |
+| Grafana (password in secrets/grafana_password.txt) | http://localhost:3000 |
 
 ## Tests
 

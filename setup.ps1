@@ -10,8 +10,8 @@ if (!(Test-Path secrets/jwt_secret.txt)) {
     Write-Host "created secrets/jwt_secret.txt"
 }
 if (!(Test-Path secrets/grafana_password.txt)) {
-    "shopsphere123" | Set-Content -NoNewline secrets/grafana_password.txt
-    Write-Host "created secrets/grafana_password.txt (Grafana login: admin / shopsphere123)"
+    [guid]::NewGuid().ToString("N").Substring(0,16) | Set-Content -NoNewline secrets/grafana_password.txt
+    Write-Host "created secrets/grafana_password.txt (Grafana login: password is in secrets/grafana_password.txt)"
 }
 if (!(Test-Path .env)) {
     Copy-Item .env.example .env
