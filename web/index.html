@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopSphere</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
+  header{background:#1f3a5f;color:#fff;padding:14px 24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+  header h1{margin:0;font-size:22px}
+  main{max-width:1000px;margin:20px auto;padding:0 16px;display:grid;grid-template-columns:2fr 1fr;gap:20px}
+  @media(max-width:800px){main{grid-template-columns:1fr}}
+  .card{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.1);margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+  .product{border:1px solid #e2e6ea;border-radius:8px;padding:12px}
+  .product h4{margin:0 0 6px}
+  .price{font-weight:600;color:#1f3a5f}
+  button{background:#1f3a5f;color:#fff;border:0;padding:8px 12px;border-radius:6px;cursor:pointer}
+  button.light{background:#e6ebf1;color:#1f3a5f}
+  input{width:100%;padding:8px;margin:4px 0;box-sizing:border-box;border:1px solid #c9d1d9;border-radius:6px}
+  small,.muted{color:#6b7684}
+  #msg{padding:10px 24px;font-weight:600}
+  .ok{color:#17803d}.err{color:#b42318}
+  table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid #eee}
+</style>
+</head>
+<body>
+<header>
+  <h1>ShopSphere</h1>
+  <div id="userbox"></div>
+</header>
+<div id="msg"></div>
+<main>
+  <section>
+    <div class="card">
+      <input id="search" placeholder="Search products...">
+      <button onclick="loadProducts()">Search</button>
+      <div id="served" class="muted" style="margin-top:8px"></div>
+    </div>
+    <div class="card"><div id="products" class="grid"></div></div>
+  </section>
+  <aside>
+    <div class="card" id="authbox">
+      <h3>Account</h3>
+      <input id="username" placeholder="Username">
+      <input id="email" placeholder="Email (for register)">
+      <input id="password" type="password" placeholder="Password">
+      <button onclick="register()">Register</button>
+      <button class="light" onclick="login()">Login</button>
+    </div>
+    <div class="card">
+      <h3>Cart</h3>
+      <div id="cart" class="muted">Cart is empty</div>
+      <button onclick="checkout()">Checkout</button>
+    </div>
+    <div class="card">
+      <h3>My orders</h3>
+      <div id="orders" class="muted">Login to see orders</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+let token = sessionStorage.getItem('token');
+let username = sessionStorage.getItem('username');
+let cart = {};
+let products = [];
+
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function say(text, ok){ const m=document.getElementById('msg'); m.textContent=text; m.className=ok?'ok':'err'; }
+
+async function call(path, opts){
+  opts = opts || {};
+  opts.headers = Object.assign({'Content-Type':'application/json'}, opts.headers || {});
+  if (token) opts.headers.Authorization = 'Bearer ' + token;
+  const r = await fetch('/api' + path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (data.served_by) document.getElementById('served').textContent = 'Last response served by container: ' + data.served_by;
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function renderUser(){
+  document.getElementById('userbox').innerHTML = token
+    ? 'Hello, ' + esc(username) + ' <button class="light" onclick="logout()">Logout</button>'
+    : '<small style="color:#cdd9e8">Not logged in</small>';
+}
+
+async function loadProducts(){
+  try{
+    const q = document.getElementById('search').value.trim();
+    const d = await call('/products' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    products = d.items;
+    document.getElementById('products').innerHTML = products.map(p =>
+      '<div class="product"><h4>' + esc(p.name) + '</h4><div class="muted">' + esc(p.description) +
+      '</div><div class="price">Rs ' + p.price.toFixed(2) + '</div>' +
+      '<button onclick="addToCart(' + p.id + ')">Add to cart</button></div>').join('') || 'No products found';
+  }catch(e){ say(e.message, false); }
+}
+
+function addToCart(id){ cart[id] = (cart[id] || 0) + 1; renderCart(); }
+
+function renderCart(){
+  const ids = Object.keys(cart);
+  if (!ids.length){ document.getElementById('cart').textContent = 'Cart is empty'; return; }
+  let total = 0;
+  const rows = ids.map(id => {
+    const p = products.find(x => x.id == id) || {name:'#'+id, price:0};
+    total += p.price * cart[id];
+    return '<tr><td>' + esc(p.name) + '</td><td>x' + cart[id] + '</td></tr>';
+  }).join('');
+  document.getElementById('cart').innerHTML = '<table>' + rows + '</table><p><b>Total: Rs ' + total.toFixed(2) + '</b></p>';
+}
+
+async function register(){
+  try{
+    await call('/auth/register', {method:'POST', body: JSON.stringify({
+      username: v('username'), email: v('email'), password: v('password')})});
+    say('Registered. Now click Login.', true);
+  }catch(e){ say(e.message, false); }
+}
+async function login(){
+  try{
+    const d = await call('/auth/login', {method:'POST', body: JSON.stringify({username: v('username'), password: v('password')})});
+    token = d.token; username = v('username');
+    sessionStorage.setItem('token', token); sessionStorage.setItem('username', username);
+    say('Logged in', true); renderUser(); loadOrders();
+  }catch(e){ say(e.message, false); }
+}
+function logout(){ token = null; sessionStorage.clear(); renderUser(); document.getElementById('orders').textContent = 'Login to see orders'; }
+function v(id){ return document.getElementById(id).value; }
+
+async function checkout(){
+  if (!token) return say('Please login first', false);
+  const items = Object.keys(cart).map(id => ({product_id: Number(id), quantity: cart[id]}));
+  if (!items.length) return say('Cart is empty', false);
+  try{
+    const d = await call('/orders', {method:'POST', body: JSON.stringify({items})});
+    say('Order #' + d.order_id + ' placed. Confirmation email sent (see MailHog on port 8025).', true);
+    cart = {}; renderCart(); loadOrders();
+  }catch(e){ say(e.message, false); }
+}
+
+async function loadOrders(){
+  if (!token) return;
+  try{
+    const d = await call('/orders');
+    document.getElementById('orders').innerHTML = d.orders.length
+      ? '<table>' + d.orders.map(o => '<tr><td>#' + o.id + '</td><td>Rs ' + o.total.toFixed(2) + '</td><td>' + esc(o.status) + '</td></tr>').join('') + '</table>'
+      : 'No orders yet';
+  }catch(e){ say(e.message, false); }
+}
+
+renderUser(); loadProducts(); loadOrders();
+</script>
+</body>
+</html>

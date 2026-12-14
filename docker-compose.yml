@@ -49,6 +49,23 @@ services:
       - "8025:8025"        # web inbox: http://localhost:8025
     networks: [frontend, backend]
 
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: ["sh", "/scripts/backup.sh"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      BACKUP_INTERVAL_SECONDS: "3600"     # one backup every hour
+    secrets: [db_password]
+    volumes:
+      - backups:/backups
+      - ./backup:/scripts:ro
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # ---------------- SERVICES ----------------
   auth-service:
     build: ./auth-service
@@ -111,9 +128,10 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     ports:
-      - "8080:80"          # the ONLY public entry point
+      - "8080:80"          # the ONLY public entry point for the shop
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./web:/usr/share/nginx/html:ro
     networks: [frontend, backend]
     depends_on:
       auth-service:
@@ -128,6 +146,61 @@ services:
       timeout: 3s
       retries: 3
 
+  # ---------------- MONITORING ----------------
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    restart: unless-stopped
+    privileged: true
+    command: ["--docker_only=true", "--housekeeping_interval=15s"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks: [backend]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "9090:9090"        # http://localhost:9090
+    networks: [frontend, backend]
+    depends_on:
+      - cadvisor
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    secrets: [grafana_password]
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"        # http://localhost:3000
+    networks: [frontend, backend]
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
 # ---------------- NETWORKS / VOLUMES / SECRETS ----------------
 networks:
   frontend:
@@ -137,9 +210,14 @@ networks:
 volumes:
   pgdata:
   redisdata:
+  backups:
+  promdata:
+  grafanadata:
 
 secrets:
   db_password:
     file: ./secrets/db_password.txt
   jwt_secret:
     file: ./secrets/jwt_secret.txt
+  grafana_password:
+    file: ./secrets/grafana_password.txt

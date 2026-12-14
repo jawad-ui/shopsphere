@@ -1,0 +1,74 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create CI secrets and env
+        run: |
+          mkdir -p secrets
+          printf 'ci-db-password' > secrets/db_password.txt
+          printf 'ci-jwt-secret-ci-jwt-secret-1234' > secrets/jwt_secret.txt
+          printf 'ci-grafana' > secrets/grafana_password.txt
+          cp .env.example .env
+
+      - name: Build images and start the shop
+        run: docker compose up -d --build --wait nginx
+
+      - name: Smoke tests through the gateway
+        run: |
+          set -e
+          B=http://localhost:8080
+          H='Content-Type: application/json'
+          curl -sf $B/health
+          curl -sf -X POST $B/api/auth/register -H "$H" \
+            -d '{"username":"ci","email":"ci@example.com","password":"pass1234"}'
+          TOKEN=$(curl -sf -X POST $B/api/auth/login -H "$H" \
+            -d '{"username":"ci","password":"pass1234"}' \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+          curl -sf $B/api/products | grep -q "Wireless Mouse"
+          curl -sf -X POST $B/api/orders -H "$H" -H "Authorization: Bearer $TOKEN" \
+            -d '{"items":[{"product_id":1,"quantity":1}]}' | grep -q order_id
+          echo "ALL TESTS PASSED"
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs --tail=50
+
+      - name: Stop everything
+        if: always()
+        run: docker compose down -v
+
+  push-images:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { dir: auth-service,         image: shopsphere-auth }
+          - { dir: catalogue-service,    image: shopsphere-catalogue }
+          - { dir: order-service,        image: shopsphere-order }
+          - { dir: notification-service, image: shopsphere-notification }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.dir }}
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.image }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.image }}:${{ github.sha }}
